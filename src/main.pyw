@@ -1,4 +1,3 @@
-import argparse
 import sys
 import time
 import math
@@ -8,8 +7,17 @@ from pathlib import Path
 import cv2
 import mediapipe as mp
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSystemTrayIcon,
+    QVBoxLayout,
+)
 
 from gesture_recognizer import (
     GestureRecognizer,
@@ -33,15 +41,72 @@ FACE_MODEL_PATH = (
     / "face_landmarker.task"
 )
 
+TRAY_ICON_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "favicon.ico"
+)
+
 
 class AirOS:
 
-    def __init__(self, show_video=False):
+    def __init__(self):
 
-        self.show_video = show_video
+        self.show_video = False
+        self.processing_enabled = True
+        self.debug_window_open = False
+        self.latest_face_matrix = None
+        self.calibration_dialog = None
+        self.calibration_preview = None
+        self.calibration_button = None
 
         self.app = QApplication([sys.argv[0]])
         self.app.setQuitOnLastWindowClosed(False)
+
+        self.tray_icon = QSystemTrayIcon(
+            QIcon(str(TRAY_ICON_PATH)),
+            self.app
+        )
+        self.tray_icon.setToolTip("AirOS")
+
+        self.tray_menu = QMenu()
+
+        self.processing_action = QAction(
+            "Enable video processing",
+            self.tray_menu
+        )
+        self.processing_action.setCheckable(True)
+        self.processing_action.setChecked(True)
+        self.processing_action.toggled.connect(
+            self.set_processing_enabled
+        )
+        self.tray_menu.addAction(self.processing_action)
+
+        self.debug_action = QAction(
+            "Show camera feed (debug)",
+            self.tray_menu
+        )
+        self.debug_action.setCheckable(True)
+        self.debug_action.toggled.connect(
+            self.set_debug_enabled
+        )
+        self.tray_menu.addAction(self.debug_action)
+
+        calibrate_action = QAction(
+            "Calibrate 0-degree head position",
+            self.tray_menu
+        )
+        calibrate_action.triggered.connect(
+            self.begin_head_calibration
+        )
+        self.tray_menu.addAction(calibrate_action)
+        self.tray_menu.addSeparator()
+
+        quit_action = QAction("Quit AirOS", self.tray_menu)
+        quit_action.triggered.connect(self.app.quit)
+        self.tray_menu.addAction(quit_action)
+
+        self.tray_icon.setContextMenu(self.tray_menu)
+        self.tray_icon.show()
 
         # Components.
 
@@ -98,23 +163,7 @@ class AirOS:
                 f"Face model not found: {FACE_MODEL_PATH}"
             )
 
-        self.camera = cv2.VideoCapture(0)
-
-        if not self.camera.isOpened():
-
-            raise RuntimeError(
-                "Could not open webcam."
-            )
-
-        self.camera.set(
-            cv2.CAP_PROP_FRAME_WIDTH,
-            960
-        )
-
-        self.camera.set(
-            cv2.CAP_PROP_FRAME_HEIGHT,
-            540
-        )
+        self.open_camera()
 
         options = mp.tasks.vision.HandLandmarkerOptions(
 
@@ -177,11 +226,175 @@ class AirOS:
         
             self.timer.stop()
 
-            self.camera.release()
+            if self.camera is not None:
+                self.camera.release()
+                self.camera = None
 
             self.menu.close_menu()
 
+            self.close_debug_window()
+            self.tray_icon.hide()
+
             cv2.destroyAllWindows()
+
+    def open_camera(self):
+
+        camera = cv2.VideoCapture(0)
+
+        if not camera.isOpened():
+            camera.release()
+            raise RuntimeError("Could not open webcam.")
+
+        camera.set(cv2.CAP_PROP_FRAME_WIDTH, 960)
+        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 540)
+        self.camera = camera
+
+    def set_processing_enabled(self, enabled):
+
+        if enabled == self.processing_enabled:
+            return
+
+        if not enabled:
+            self.processing_enabled = False
+            self.timer.stop()
+            self.close_menu()
+            self.close_debug_window()
+
+            if self.calibration_dialog is not None:
+                self.calibration_dialog.reject()
+
+            if self.camera is not None:
+                self.camera.release()
+                self.camera = None
+
+            print("Video processing disabled.")
+            return
+
+        try:
+            self.open_camera()
+        except RuntimeError as error:
+            self.processing_action.setChecked(False)
+            self.tray_icon.showMessage("AirOS", str(error))
+            return
+
+        self.processing_enabled = True
+        self.timer.start()
+        print("Video processing enabled.")
+
+    def set_debug_enabled(self, enabled):
+
+        self.show_video = enabled
+
+        if not enabled:
+            self.close_debug_window()
+
+    def close_debug_window(self):
+
+        if self.debug_window_open:
+            cv2.destroyWindow("AirOS - Live Vision")
+            self.debug_window_open = False
+
+    def begin_head_calibration(self):
+
+        if (
+            self.calibration_dialog is not None
+            and self.calibration_dialog.isVisible()
+        ):
+            self.calibration_dialog.raise_()
+            self.calibration_dialog.activateWindow()
+            return
+
+        if not self.processing_enabled:
+            self.processing_action.setChecked(True)
+
+            if not self.processing_enabled:
+                return
+
+        self.calibration_dialog = QDialog()
+        self.calibration_dialog.setWindowTitle(
+            "Calibrate Head Position"
+        )
+        self.calibration_dialog.setWindowModality(
+            Qt.WindowModality.ApplicationModal
+        )
+
+        layout = QVBoxLayout(self.calibration_dialog)
+
+        self.calibration_preview = QLabel(
+            "Waiting for camera frame..."
+        )
+        self.calibration_preview.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        self.calibration_preview.setMinimumSize(640, 360)
+        layout.addWidget(self.calibration_preview)
+
+        self.calibration_button = QPushButton(
+            "Use this direction as 0 degrees"
+        )
+        self.calibration_button.setEnabled(
+            self.latest_face_matrix is not None
+        )
+        self.calibration_button.clicked.connect(
+            self.capture_head_calibration
+        )
+        layout.addWidget(self.calibration_button)
+
+        cancel_button = QPushButton("Cancel")
+        cancel_button.clicked.connect(
+            self.calibration_dialog.reject
+        )
+        layout.addWidget(cancel_button)
+
+        self.calibration_dialog.finished.connect(
+            self.finish_head_calibration
+        )
+        self.calibration_dialog.show()
+
+    def capture_head_calibration(self):
+
+        if not self.head_pose_gate.calibrate_from_matrix(
+            self.latest_face_matrix
+        ):
+            return
+
+        self.close_menu()
+        self.stabilizer.reset()
+        self.last_stable_gesture = None
+        print("Head direction set to 0 degrees.")
+        self.calibration_dialog.accept()
+
+    def finish_head_calibration(self, _result):
+
+        self.calibration_dialog = None
+        self.calibration_preview = None
+        self.calibration_button = None
+
+    def update_calibration_preview(self, frame, face_matrix):
+
+        if self.calibration_button is not None:
+            self.calibration_button.setEnabled(
+                face_matrix is not None
+            )
+
+        rgb_frame = cv2.cvtColor(
+            frame,
+            cv2.COLOR_BGR2RGB
+        )
+        height, width, channels = rgb_frame.shape
+        image = QImage(
+            rgb_frame.data,
+            width,
+            height,
+            channels * width,
+            QImage.Format.Format_RGB888
+        ).copy()
+        pixmap = QPixmap.fromImage(image).scaled(
+            self.calibration_preview.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation
+        )
+        self.calibration_preview.setPixmap(pixmap)
 
     # --------------------------------------------------
     # Main vision loop
@@ -226,6 +439,8 @@ class AirOS:
                 face_result.facial_transformation_matrixes[0]
             )
 
+        self.latest_face_matrix = face_matrix
+
         looking_at_screen = self.head_pose_gate.update(
             face_matrix
         )
@@ -239,7 +454,12 @@ class AirOS:
 
         stable_gesture = "PAUSED"
 
-        if looking_at_screen:
+        calibration_visible = (
+            self.calibration_dialog is not None
+            and self.calibration_dialog.isVisible()
+        )
+
+        if looking_at_screen and not calibration_visible:
             if result.hand_landmarks:
 
                 # First detected hand controls the menu.
@@ -257,80 +477,6 @@ class AirOS:
             stable_gesture = self.stabilizer.update(
                 raw_gesture
             )
-
-            # Optional live debug preview.
-
-            if self.show_video:
-
-                if not self.head_pose_gate.calibrated:
-
-                    status = (
-                        f"CALIBRATING: "
-                        f"{self.head_pose_gate.calibration_progress}/"
-                        f"{self.head_pose_gate.calibration_frames}"
-                    )
-
-                    status_color = (0, 255, 255)
-
-                elif looking_at_screen:
-                
-                    status = "AIR OS ACTIVE"
-
-                    status_color = (0, 255, 0)
-
-                else:
-                
-                    status = "PAUSED - LOOK AT SCREEN"
-
-                    status_color = (0, 0, 255)
-
-                cv2.putText(
-                    frame,
-                    status,
-                    (20, 35),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.75,
-                    status_color,
-                    2
-                )
-
-                if self.head_pose_gate.last_deviation is not None:
-                
-                    cv2.putText(
-                        frame,
-                        f"Head deviation: "
-                        f"{self.head_pose_gate.last_deviation:.1f} degrees",
-                        (20, 70),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        (255, 255, 255),
-                        2
-                    )
-
-                cv2.imshow(
-                    "AirOS - Live Vision",
-                    frame
-                )
-
-                key = cv2.waitKey(1) & 0xFF
-
-                if key in (ord("q"), 27):
-                
-                    self.app.quit()
-
-                elif key == ord("c"):
-                
-                    self.head_pose_gate.reset_calibration()
-
-                    self.close_menu()
-
-                    self.stabilizer.reset()
-
-                    self.last_stable_gesture = None
-
-                    print(
-                        "Recalibrating. Look at your monitor."
-                    )
 
             self.handle_gesture(
                 stable_gesture
@@ -362,6 +508,61 @@ class AirOS:
             self.stabilizer.reset()
 
             self.last_stable_gesture = None
+
+        if calibration_visible:
+            self.update_calibration_preview(frame, face_matrix)
+
+        if self.show_video and not calibration_visible:
+
+            if not self.head_pose_gate.calibrated:
+                status = (
+                    f"CALIBRATING: "
+                    f"{self.head_pose_gate.calibration_progress}/"
+                    f"{self.head_pose_gate.calibration_frames}"
+                )
+                status_color = (0, 255, 255)
+            elif looking_at_screen:
+                status = "AIR OS ACTIVE"
+                status_color = (0, 255, 0)
+            else:
+                status = "PAUSED - LOOK AT SCREEN"
+                status_color = (0, 0, 255)
+
+            cv2.putText(
+                frame,
+                status,
+                (20, 35),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.75,
+                status_color,
+                2
+            )
+
+            if self.head_pose_gate.last_deviation is not None:
+                cv2.putText(
+                    frame,
+                    f"Head deviation: "
+                    f"{self.head_pose_gate.last_deviation:.1f} degrees",
+                    (20, 70),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (255, 255, 255),
+                    2
+                )
+
+            cv2.imshow("AirOS - Live Vision", frame)
+            self.debug_window_open = True
+
+            key = cv2.waitKey(1) & 0xFF
+
+            if key in (ord("q"), 27):
+                self.app.quit()
+            elif key == ord("c"):
+                self.head_pose_gate.reset_calibration()
+                self.close_menu()
+                self.stabilizer.reset()
+                self.last_stable_gesture = None
+                print("Recalibrating. Look at your monitor.")
 
 
     # --------------------------------------------------
@@ -522,23 +723,7 @@ class AirOS:
 # --------------------------------------------------
 
 if __name__ == "__main__":
-
-    parser = argparse.ArgumentParser(
-        description="AirOS - Gesture Controlled Desktop"
-    )
-
-    parser.add_argument(
-        "-v",
-        "--visual",
-        action="store_true",
-        help="Show live webcam preview"
-    )
-
-    args = parser.parse_args()
-
-    application = AirOS(
-        show_video=args.visual
-    )
+    application = AirOS()
 
     try:
         application.run()
