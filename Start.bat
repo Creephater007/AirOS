@@ -1,1 +1,1 @@
-python ./src/main.py
+pythonw ./src/main.pyw

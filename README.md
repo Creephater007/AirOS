@@ -1,5 +1,5 @@
 # AirOS
-Gesture control for windows operating systems
+Gesture control for windows operating systems.
 
 ![Alt text for the image](favicon.ico)
 
@@ -11,7 +11,7 @@ Gesture control for windows operating systems
 git clone "https://https://github.com/Creephater007/AirOS.git"        # Clone the reposiitory
 cd AirOS/src/
 python -m pip install -r requirements.txt                             # Install pip requirements
-python main.py                                                        # For seeing the camera video, use -v
+pythonw main.pyw                                                      # Use the system tray icon to control processing and debug video
 ```
 To launch the program automatically on startup, simply run the [`AddStartup.bat`](https://github.com/Creephater007/AirOS/blob/main/AddStartup.bat) in the root folder of this repository. This will also add the program to the start menu
 

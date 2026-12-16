@@ -1,4 +1,3 @@
-import argparse
 import sys
 import time
 import math
@@ -9,7 +8,12 @@ import cv2
 import mediapipe as mp
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QAction, QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QMenu,
+    QSystemTrayIcon,
+)
 
 from gesture_recognizer import (
     GestureRecognizer,
@@ -33,15 +37,59 @@ FACE_MODEL_PATH = (
     / "face_landmarker.task"
 )
 
+TRAY_ICON_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "favicon.ico"
+)
+
 
 class AirOS:
 
-    def __init__(self, show_video=False):
+    def __init__(self):
 
-        self.show_video = show_video
+        self.show_video = False
+        self.processing_enabled = True
+        self.debug_window_open = False
 
         self.app = QApplication([sys.argv[0]])
         self.app.setQuitOnLastWindowClosed(False)
+
+        self.tray_icon = QSystemTrayIcon(
+            QIcon(str(TRAY_ICON_PATH)),
+            self.app
+        )
+        self.tray_icon.setToolTip("AirOS")
+
+        self.tray_menu = QMenu()
+
+        self.processing_action = QAction(
+            "Enable video processing",
+            self.tray_menu
+        )
+        self.processing_action.setCheckable(True)
+        self.processing_action.setChecked(True)
+        self.processing_action.toggled.connect(
+            self.set_processing_enabled
+        )
+        self.tray_menu.addAction(self.processing_action)
+
+        self.debug_action = QAction(
+            "Show camera feed (debug)",
+            self.tray_menu
+        )
+        self.debug_action.setCheckable(True)
+        self.debug_action.toggled.connect(
+            self.set_debug_enabled
+        )
+        self.tray_menu.addAction(self.debug_action)
+        self.tray_menu.addSeparator()
+
+        quit_action = QAction("Quit AirOS", self.tray_menu)
+        quit_action.triggered.connect(self.app.quit)
+        self.tray_menu.addAction(quit_action)
+
+        self.tray_icon.setContextMenu(self.tray_menu)
+        self.tray_icon.show()
 
         # Components.
 
@@ -98,23 +146,7 @@ class AirOS:
                 f"Face model not found: {FACE_MODEL_PATH}"
             )
 
-        self.camera = cv2.VideoCapture(0)
-
-        if not self.camera.isOpened():
-
-            raise RuntimeError(
-                "Could not open webcam."
-            )
-
-        self.camera.set(
-            cv2.CAP_PROP_FRAME_WIDTH,
-            960
-        )
-
-        self.camera.set(
-            cv2.CAP_PROP_FRAME_HEIGHT,
-            540
-        )
+        self.open_camera()
 
         options = mp.tasks.vision.HandLandmarkerOptions(
 
@@ -177,11 +209,70 @@ class AirOS:
         
             self.timer.stop()
 
-            self.camera.release()
+            if self.camera is not None:
+                self.camera.release()
+                self.camera = None
 
             self.menu.close_menu()
 
+            self.close_debug_window()
+            self.tray_icon.hide()
+
             cv2.destroyAllWindows()
+
+    def open_camera(self):
+
+        camera = cv2.VideoCapture(0)
+
+        if not camera.isOpened():
+            camera.release()
+            raise RuntimeError("Could not open webcam.")
+
+        camera.set(cv2.CAP_PROP_FRAME_WIDTH, 960)
+        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 540)
+        self.camera = camera
+
+    def set_processing_enabled(self, enabled):
+
+        if enabled == self.processing_enabled:
+            return
+
+        if not enabled:
+            self.processing_enabled = False
+            self.timer.stop()
+            self.close_menu()
+            self.close_debug_window()
+
+            if self.camera is not None:
+                self.camera.release()
+                self.camera = None
+
+            print("Video processing disabled.")
+            return
+
+        try:
+            self.open_camera()
+        except RuntimeError as error:
+            self.processing_action.setChecked(False)
+            self.tray_icon.showMessage("AirOS", str(error))
+            return
+
+        self.processing_enabled = True
+        self.timer.start()
+        print("Video processing enabled.")
+
+    def set_debug_enabled(self, enabled):
+
+        self.show_video = enabled
+
+        if not enabled:
+            self.close_debug_window()
+
+    def close_debug_window(self):
+
+        if self.debug_window_open:
+            cv2.destroyWindow("AirOS - Live Vision")
+            self.debug_window_open = False
 
     # --------------------------------------------------
     # Main vision loop
@@ -258,80 +349,6 @@ class AirOS:
                 raw_gesture
             )
 
-            # Optional live debug preview.
-
-            if self.show_video:
-
-                if not self.head_pose_gate.calibrated:
-
-                    status = (
-                        f"CALIBRATING: "
-                        f"{self.head_pose_gate.calibration_progress}/"
-                        f"{self.head_pose_gate.calibration_frames}"
-                    )
-
-                    status_color = (0, 255, 255)
-
-                elif looking_at_screen:
-                
-                    status = "AIR OS ACTIVE"
-
-                    status_color = (0, 255, 0)
-
-                else:
-                
-                    status = "PAUSED - LOOK AT SCREEN"
-
-                    status_color = (0, 0, 255)
-
-                cv2.putText(
-                    frame,
-                    status,
-                    (20, 35),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.75,
-                    status_color,
-                    2
-                )
-
-                if self.head_pose_gate.last_deviation is not None:
-                
-                    cv2.putText(
-                        frame,
-                        f"Head deviation: "
-                        f"{self.head_pose_gate.last_deviation:.1f} degrees",
-                        (20, 70),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        (255, 255, 255),
-                        2
-                    )
-
-                cv2.imshow(
-                    "AirOS - Live Vision",
-                    frame
-                )
-
-                key = cv2.waitKey(1) & 0xFF
-
-                if key in (ord("q"), 27):
-                
-                    self.app.quit()
-
-                elif key == ord("c"):
-                
-                    self.head_pose_gate.reset_calibration()
-
-                    self.close_menu()
-
-                    self.stabilizer.reset()
-
-                    self.last_stable_gesture = None
-
-                    print(
-                        "Recalibrating. Look at your monitor."
-                    )
-
             self.handle_gesture(
                 stable_gesture
             )
@@ -362,6 +379,58 @@ class AirOS:
             self.stabilizer.reset()
 
             self.last_stable_gesture = None
+
+        if self.show_video:
+
+            if not self.head_pose_gate.calibrated:
+                status = (
+                    f"CALIBRATING: "
+                    f"{self.head_pose_gate.calibration_progress}/"
+                    f"{self.head_pose_gate.calibration_frames}"
+                )
+                status_color = (0, 255, 255)
+            elif looking_at_screen:
+                status = "AIR OS ACTIVE"
+                status_color = (0, 255, 0)
+            else:
+                status = "PAUSED - LOOK AT SCREEN"
+                status_color = (0, 0, 255)
+
+            cv2.putText(
+                frame,
+                status,
+                (20, 35),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.75,
+                status_color,
+                2
+            )
+
+            if self.head_pose_gate.last_deviation is not None:
+                cv2.putText(
+                    frame,
+                    f"Head deviation: "
+                    f"{self.head_pose_gate.last_deviation:.1f} degrees",
+                    (20, 70),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (255, 255, 255),
+                    2
+                )
+
+            cv2.imshow("AirOS - Live Vision", frame)
+            self.debug_window_open = True
+
+            key = cv2.waitKey(1) & 0xFF
+
+            if key in (ord("q"), 27):
+                self.app.quit()
+            elif key == ord("c"):
+                self.head_pose_gate.reset_calibration()
+                self.close_menu()
+                self.stabilizer.reset()
+                self.last_stable_gesture = None
+                print("Recalibrating. Look at your monitor.")
 
 
     # --------------------------------------------------
@@ -522,23 +591,7 @@ class AirOS:
 # --------------------------------------------------
 
 if __name__ == "__main__":
-
-    parser = argparse.ArgumentParser(
-        description="AirOS - Gesture Controlled Desktop"
-    )
-
-    parser.add_argument(
-        "-v",
-        "--visual",
-        action="store_true",
-        help="Show live webcam preview"
-    )
-
-    args = parser.parse_args()
-
-    application = AirOS(
-        show_video=args.visual
-    )
+    application = AirOS()
 
     try:
         application.run()
