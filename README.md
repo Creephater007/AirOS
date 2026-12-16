@@ -12,7 +12,7 @@ git clone "https://github.com/Creephater007/AirOS.git"        # Clone the reposi
 cd AirOS
 ```
 
-For running the first time, use [`Setup.bat`](https://github.com/Creephater007/AirOS/blob/main/Setup.bat). This will install the requirements and start the program. After the initial start, you can use [`Start.bat`](https://github.com/Creephater007/AirOS/blob/main/Start.bat)
+For running the first time, use [`Setup.bat`](https://github.com/Creephater007/AirOS/blob/main/Setup.bat). This will install the requirements and start the program. After the initial start, you can simply use [`Start.bat`](https://github.com/Creephater007/AirOS/blob/main/Start.bat), which will only run the python script directly.
 
 
 To launch the program automatically on startup, simply run the [`AddStartup.bat`](https://github.com/Creephater007/AirOS/blob/main/AddStartup.bat) in the root folder of this repository. This will also add the program to the start menu
