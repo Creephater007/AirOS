@@ -1,6 +1,7 @@
 # AirOS
 Gesture control for windows operating systems
 
+![Alt text for the image](favicon.ico)
 
 ### Requirements
 - A camera connected to your windows PC
