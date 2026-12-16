@@ -3,7 +3,7 @@ Gesture control for windows operating systems
 
 ![Alt text for the image](favicon.ico)
 
-### Requirements
+### Requirements & Installation
 - A camera connected to your windows PC
 - `Python3` installed on your system
 
@@ -15,6 +15,15 @@ python main.py                                                        # For seei
 ```
 To launch the program automatically on startup, simply run the [`AddStartup.bat`](https://github.com/Creephater007/AirOS/blob/main/AddStartup.bat) in the root folder of this repository. This will also add the program to the start menu
 
+## Usage instructions
+You can open the circular menu on your main monitor above other windows by holding up your flat hand. 
+
+When holding up your index finger only and moving your hand, you can highlight an option. 
+
+You can select the highlighted option by pinching your thumb and index finger together.
+
+
+When you want to cancel and close the menu, hold up a fist.
 
 ### Modify yourself !
 You can modify the code easily to your needs by adding a method in `/src/computer_actions.py` and adding this in the `actions` dictionary the `execute`-method.
