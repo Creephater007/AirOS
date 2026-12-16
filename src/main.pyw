@@ -7,12 +7,16 @@ from pathlib import Path
 import cv2
 import mediapipe as mp
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
+    QLabel,
     QMenu,
+    QPushButton,
     QSystemTrayIcon,
+    QVBoxLayout,
 )
 
 from gesture_recognizer import (
@@ -50,6 +54,10 @@ class AirOS:
         self.show_video = False
         self.processing_enabled = True
         self.debug_window_open = False
+        self.latest_face_matrix = None
+        self.calibration_dialog = None
+        self.calibration_preview = None
+        self.calibration_button = None
 
         self.app = QApplication([sys.argv[0]])
         self.app.setQuitOnLastWindowClosed(False)
@@ -82,6 +90,15 @@ class AirOS:
             self.set_debug_enabled
         )
         self.tray_menu.addAction(self.debug_action)
+
+        calibrate_action = QAction(
+            "Calibrate 0-degree head position",
+            self.tray_menu
+        )
+        calibrate_action.triggered.connect(
+            self.begin_head_calibration
+        )
+        self.tray_menu.addAction(calibrate_action)
         self.tray_menu.addSeparator()
 
         quit_action = QAction("Quit AirOS", self.tray_menu)
@@ -243,6 +260,9 @@ class AirOS:
             self.close_menu()
             self.close_debug_window()
 
+            if self.calibration_dialog is not None:
+                self.calibration_dialog.reject()
+
             if self.camera is not None:
                 self.camera.release()
                 self.camera = None
@@ -273,6 +293,108 @@ class AirOS:
         if self.debug_window_open:
             cv2.destroyWindow("AirOS - Live Vision")
             self.debug_window_open = False
+
+    def begin_head_calibration(self):
+
+        if (
+            self.calibration_dialog is not None
+            and self.calibration_dialog.isVisible()
+        ):
+            self.calibration_dialog.raise_()
+            self.calibration_dialog.activateWindow()
+            return
+
+        if not self.processing_enabled:
+            self.processing_action.setChecked(True)
+
+            if not self.processing_enabled:
+                return
+
+        self.calibration_dialog = QDialog()
+        self.calibration_dialog.setWindowTitle(
+            "Calibrate Head Position"
+        )
+        self.calibration_dialog.setWindowModality(
+            Qt.WindowModality.ApplicationModal
+        )
+
+        layout = QVBoxLayout(self.calibration_dialog)
+
+        self.calibration_preview = QLabel(
+            "Waiting for camera frame..."
+        )
+        self.calibration_preview.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        self.calibration_preview.setMinimumSize(640, 360)
+        layout.addWidget(self.calibration_preview)
+
+        self.calibration_button = QPushButton(
+            "Use this direction as 0 degrees"
+        )
+        self.calibration_button.setEnabled(
+            self.latest_face_matrix is not None
+        )
+        self.calibration_button.clicked.connect(
+            self.capture_head_calibration
+        )
+        layout.addWidget(self.calibration_button)
+
+        cancel_button = QPushButton("Cancel")
+        cancel_button.clicked.connect(
+            self.calibration_dialog.reject
+        )
+        layout.addWidget(cancel_button)
+
+        self.calibration_dialog.finished.connect(
+            self.finish_head_calibration
+        )
+        self.calibration_dialog.show()
+
+    def capture_head_calibration(self):
+
+        if not self.head_pose_gate.calibrate_from_matrix(
+            self.latest_face_matrix
+        ):
+            return
+
+        self.close_menu()
+        self.stabilizer.reset()
+        self.last_stable_gesture = None
+        print("Head direction set to 0 degrees.")
+        self.calibration_dialog.accept()
+
+    def finish_head_calibration(self, _result):
+
+        self.calibration_dialog = None
+        self.calibration_preview = None
+        self.calibration_button = None
+
+    def update_calibration_preview(self, frame, face_matrix):
+
+        if self.calibration_button is not None:
+            self.calibration_button.setEnabled(
+                face_matrix is not None
+            )
+
+        rgb_frame = cv2.cvtColor(
+            frame,
+            cv2.COLOR_BGR2RGB
+        )
+        height, width, channels = rgb_frame.shape
+        image = QImage(
+            rgb_frame.data,
+            width,
+            height,
+            channels * width,
+            QImage.Format.Format_RGB888
+        ).copy()
+        pixmap = QPixmap.fromImage(image).scaled(
+            self.calibration_preview.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation
+        )
+        self.calibration_preview.setPixmap(pixmap)
 
     # --------------------------------------------------
     # Main vision loop
@@ -317,6 +439,8 @@ class AirOS:
                 face_result.facial_transformation_matrixes[0]
             )
 
+        self.latest_face_matrix = face_matrix
+
         looking_at_screen = self.head_pose_gate.update(
             face_matrix
         )
@@ -330,7 +454,12 @@ class AirOS:
 
         stable_gesture = "PAUSED"
 
-        if looking_at_screen:
+        calibration_visible = (
+            self.calibration_dialog is not None
+            and self.calibration_dialog.isVisible()
+        )
+
+        if looking_at_screen and not calibration_visible:
             if result.hand_landmarks:
 
                 # First detected hand controls the menu.
@@ -380,7 +509,10 @@ class AirOS:
 
             self.last_stable_gesture = None
 
-        if self.show_video:
+        if calibration_visible:
+            self.update_calibration_preview(frame, face_matrix)
+
+        if self.show_video and not calibration_visible:
 
             if not self.head_pose_gate.calibrated:
                 status = (

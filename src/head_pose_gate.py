@@ -41,6 +41,28 @@ class HeadPoseGate:
 
         self.last_deviation = None
 
+    def calibrate_from_matrix(self, matrix):
+
+        if matrix is None:
+            return False
+
+        try:
+            forward = self.get_forward_vector(matrix)
+        except (ValueError, TypeError):
+            return False
+
+        if forward is None:
+            return False
+
+        self.calibration_samples.clear()
+        self.baseline = forward.copy()
+        self.smoothed_forward = forward.copy()
+        self.looking = False
+        self.candidate_since = None
+        self.last_deviation = 0.0
+
+        return True
+
     @property
     def calibrated(self):
 
