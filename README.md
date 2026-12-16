@@ -3,7 +3,7 @@ Gesture control for windows operating systems.
 
 ![Alt text for the image](favicon.ico)
 
-### Requirements & Installation
+## Requirements & Installation
 - A camera connected to your windows PC
 - `Python3` installed on your system
 
@@ -27,7 +27,7 @@ You can select the highlighted option by pinching your thumb and index finger to
 
 When you want to cancel and close the menu, hold up a fist.
 
-### Modify yourself
+## Modify yourself
 You can modify the code easily to your needs by adding a method in `/src/computer_actions.py` and adding this in the `actions` dictionary the `execute`-method.
 
 Then edit the `MENU_ITEMS` in `radial_menu` to execute your new action. You can also freely edit the menu label there.
