@@ -1,5 +1,5 @@
 # AirOS
-Gesture control for windows operating systems.
+Gesture control for windows operating systems. (Linux support coming soon!)
 
 ![Alt text for the image](favicon.ico)
 
@@ -27,7 +27,15 @@ You can select the highlighted option by pinching your thumb and index finger to
 
 When you want to cancel and close the menu, hold up a fist.
 
+### Head calibration
+
+This program uses head tracking for activation. If it does not detect a face looking in the calibrated direction +/-30°, the menu will close and will only be able to open when you are looking in your screen direction again.
+
+When first starting the program, you will get a camera window to set your initial head rotation (look in the middle of your monitor(s)). This will create a new JSON file in the `/src/` folder. If the calibration is wrong, you can redo this process through the tray icon menu at any time.
+
 ## Modify yourself
 You can modify the code easily to your needs by adding a method in `/src/computer_actions.py` and adding this in the `actions` dictionary the `execute`-method.
 
 Then edit the `MENU_ITEMS` in `radial_menu` to execute your new action. You can also freely edit the menu label there.
+
+These changes will be present right after saving the file and restarting the program (also from start menu)
