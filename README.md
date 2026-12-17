@@ -38,4 +38,8 @@ You can modify the code easily to your needs by adding a method in `/src/compute
 
 Then edit the `MENU_ITEMS` in `radial_menu` to execute your new action. You can also freely edit the menu label there.
 
-These changes will be present right after saving the file and restarting the program (also from start menu)
+These changes will be present right after saving the file and restarting the program (also from start menu).
+
+
+## Contribution
+If you have anything to add, feel free to open a [PR](https://github.com/Creephater007/AirOS/compare), or create an [issue](https://github.com/Creephater007/AirOS/issues/new). I am thankful for anyone who is willing to sacrifice some of their time in order to help make open source code better!
