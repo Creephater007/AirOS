@@ -54,9 +54,23 @@ class HeadPoseGate:
         if forward is None:
             return False
 
+        return self.set_baseline(forward)
+
+    def set_baseline(self, baseline):
+
+        try:
+            baseline = np.asarray(baseline, dtype=np.float64).reshape(3)
+        except (ValueError, TypeError):
+            return False
+
+        length = np.linalg.norm(baseline)
+        if not np.isfinite(length) or length < 1e-6:
+            return False
+
+        baseline = baseline / length
         self.calibration_samples.clear()
-        self.baseline = forward.copy()
-        self.smoothed_forward = forward.copy()
+        self.baseline = baseline.copy()
+        self.smoothed_forward = baseline.copy()
         self.looking = False
         self.candidate_since = None
         self.last_deviation = 0.0
@@ -146,38 +160,7 @@ class HeadPoseGate:
 
             return False
 
-        # --------------------------------------------------
-        # Initial calibration
-        # --------------------------------------------------
-
         if not self.calibrated:
-
-            self.calibration_samples.append(
-                forward
-            )
-
-            if (
-                len(self.calibration_samples)
-                >= self.calibration_frames
-            ):
-
-                average = np.mean(
-                    self.calibration_samples,
-                    axis=0
-                )
-
-                self.baseline = (
-                    average / np.linalg.norm(average)
-                )
-
-                self.smoothed_forward = (
-                    self.baseline.copy()
-                )
-
-                print(
-                    "Head direction calibrated."
-                )
-
             return False
 
         # --------------------------------------------------

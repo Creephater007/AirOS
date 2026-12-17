@@ -1,6 +1,7 @@
 import sys
 import time
 import math
+import json
 
 from pathlib import Path
 
@@ -39,6 +40,11 @@ FACE_MODEL_PATH = (
     Path(__file__).resolve().parent.parent
     / "models"
     / "face_landmarker.task"
+)
+
+CALIBRATION_PATH = (
+    Path(__file__).resolve().parent
+    / "head_calibration.json"
 )
 
 TRAY_ICON_PATH = (
@@ -116,6 +122,7 @@ class AirOS:
         self.recognizer = GestureRecognizer()
 
         self.head_pose_gate = HeadPoseGate()
+        self.calibration_loaded = self.load_head_calibration()
 
         self.stabilizer = GestureStabilizer(
             required_frames=4
@@ -220,6 +227,9 @@ class AirOS:
 
                 self.timer.start()
 
+                if not self.calibration_loaded:
+                    self.begin_head_calibration()
+
                 return self.app.exec()
 
         finally:
@@ -248,6 +258,31 @@ class AirOS:
         camera.set(cv2.CAP_PROP_FRAME_WIDTH, 960)
         camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 540)
         self.camera = camera
+
+    def load_head_calibration(self):
+
+        try:
+            calibration = json.loads(
+                CALIBRATION_PATH.read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError):
+            return False
+
+        return self.head_pose_gate.set_baseline(
+            calibration.get("baseline")
+            if isinstance(calibration, dict)
+            else None
+        )
+
+    def save_head_calibration(self):
+
+        try:
+            CALIBRATION_PATH.write_text(
+                json.dumps({"baseline": self.head_pose_gate.baseline.tolist()}),
+                encoding="utf-8"
+            )
+        except OSError as error:
+            self.tray_icon.showMessage("AirOS", str(error))
 
     def set_processing_enabled(self, enabled):
 
@@ -358,6 +393,7 @@ class AirOS:
         ):
             return
 
+        self.save_head_calibration()
         self.close_menu()
         self.stabilizer.reset()
         self.last_stable_gesture = None
@@ -515,11 +551,7 @@ class AirOS:
         if self.show_video and not calibration_visible:
 
             if not self.head_pose_gate.calibrated:
-                status = (
-                    f"CALIBRATING: "
-                    f"{self.head_pose_gate.calibration_progress}/"
-                    f"{self.head_pose_gate.calibration_frames}"
-                )
+                status = "CALIBRATION REQUIRED"
                 status_color = (0, 255, 255)
             elif looking_at_screen:
                 status = "AIR OS ACTIVE"
